@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bill Splitter</title>
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#000;color:#fff;font-family:system-ui,sans-serif;color-scheme:dark;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+main{width:min(100%,480px);margin:auto;padding:16px;display:grid;gap:14px}
+h1{font-size:1.8rem}h2{font-size:1rem;color:#a5a5a5;margin-bottom:10px}
+section{background:#1c1c1e;border-radius:20px;padding:16px;min-width:0}
+input,select,button{font:inherit;border:0;border-radius:12px;padding:11px 13px;color:#fff;background:#333;min-width:0}
+input,select{width:100%}
+button{cursor:pointer}
+.main{background:#e8912d;font-weight:600}
+.row{display:flex;gap:8px}
+.stack{display:grid;gap:8px}
+ul{list-style:none;padding:0}
+li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #333;overflow-wrap:anywhere}
+li:last-child{border:0}
+small{color:#8e8e93;display:block}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips label{background:#333;border-radius:99px;padding:8px 12px;overflow-wrap:anywhere}
+input[type=checkbox]{width:auto;accent-color:#e8912d;margin-right:6px}
+#error{color:#ff6b61}
+#error:empty{display:none}
+#people{display:flex;flex-wrap:wrap;gap:8px}
+#people:not(:empty){margin-top:10px}
+#people li{background:#e8912d;border:0;border-radius:99px;padding:4px 4px 4px 14px;gap:4px;justify-content:flex-start}
+#people button{background:none;border-radius:99px;padding:4px 10px}
+</style>
+</head>
+<body>
+<main>
+<h1>Bill Splitter</h1>
+<p id="error" role="alert"></p>
+<section>
+<h2>People</h2>
+<form class="row" id="personForm">
+<input id="name" placeholder="Name" aria-label="Name" maxlength="30">
+<button class="main">Add</button>
+</form>
+<ul id="people"></ul>
+</section>
+<section>
+<h2>Add expense</h2>
+<form class="stack" id="expenseForm">
+<input id="desc" placeholder="What was it for?" aria-label="Description" maxlength="60">
+<input id="amount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Amount (₹)" aria-label="Amount">
+<select id="payer" aria-label="Paid by"></select>
+<small>Split equally between</small>
+<div class="chips" id="sharers"></div>
+<button class="main">Add expense</button>
+</form>
+</section>
+<section><h2 id="total">Expenses</h2><ul id="expenses"></ul></section>
+<section><h2>Who pays whom</h2><ul id="settle"></ul></section>
+<button id="reset">Start over</button>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let people=[],expenses=[],armed=false;
+const money=p=>'₹'+(p/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+function el(tag,text,props){
+  const e=document.createElement(tag);
+  if(text)e.textContent=text;
+  return Object.assign(e,props);
+}
+function row(title,detail,end){
+  const li=el('li'),d=el('div',title);
+  if(detail)d.append(el('small',detail));
+  li.append(d);
+  if(end)li.append(end);
+  return li;
+}
+const remove=(label,fn)=>el('button','✕',{type:'button',onclick:fn,ariaLabel:'Remove '+label});
+
+/* Amounts are kept in paise, so no rounding errors */
+function balances(){
+  const b=new Map(people.map(p=>[p,0]));
+  let spare=0; // rotates who takes the leftover paise
+  for(const x of expenses){
+    b.set(x.payer,b.get(x.payer)+x.paise);
+    const n=x.among.length,base=Math.floor(x.paise/n),extra=x.paise%n;
+    x.among.forEach((p,i)=>b.set(p,b.get(p)-base-((i-spare%n+n)%n<extra?1:0)));
+    spare+=extra;
+  }
+  return b;
+}
+/* Match the biggest debtor with the biggest creditor until all are settled */
+function settlements(){
+  const list=[...balances()].map(([name,v])=>({name,v})),out=[];
+  while(list.length){
+    list.sort((a,b)=>a.v-b.v);
+    const debtor=list[0],creditor=list[list.length-1];
+    const pay=Math.min(-debtor.v,creditor.v);
+    if(pay<=0)break;
+    out.push([debtor.name,creditor.name,pay]);
+    debtor.v+=pay;creditor.v-=pay;
+  }
+  return out;
+}
+function render(){
+  $('people').replaceChildren(...people.map(p=>el('li',p)));
+  people.forEach((p,i)=>$('people').children[i].append(remove(p,()=>{
+    if(expenses.some(x=>x.payer===p||x.among.includes(p)))return fail(p+' is part of an expense. Remove that expense first.');
+    people=people.filter(q=>q!==p);refresh();
+  })));
+  $('expenses').replaceChildren(...expenses.map((x,i)=>row(
+    x.desc+' · '+money(x.paise),
+    'Paid by '+x.payer+', split between '+x.among.join(', '),
+    remove(x.desc,()=>{expenses.splice(i,1);refresh();})
+  )));
+  if(!expenses.length)$('expenses').append(row('No expenses yet'));
+  $('total').textContent='Expenses · total '+money(expenses.reduce((s,x)=>s+x.paise,0));
+  const s=settlements();
+  $('settle').replaceChildren(...s.map(([a,b,v])=>row(a+' pays '+b,'',el('strong',money(v)))));
+  if(!s.length)$('settle').append(row(expenses.length?'All settled':'Add an expense to see this'));
+}
+/* Rebuild the payer list and checkboxes only when something changes, keeping choices */
+function refresh(){
+  const payer=$('payer').value;
+  const off=new Set([...document.querySelectorAll('#sharers input:not(:checked)')].map(c=>c.value));
+  $('payer').replaceChildren(...people.map(p=>new Option('Paid by '+p,p)));
+  if(people.includes(payer))$('payer').value=payer;
+  $('sharers').replaceChildren(...people.map(p=>{
+    const l=el('label');
+    l.append(el('input','',{type:'checkbox',value:p,checked:!off.has(p)}),p);
+    return l;
+  }));
+  fail('');render();
+}
+function fail(msg){
+  $('error').textContent=msg;
+  if(msg)$('error').scrollIntoView({block:'nearest'});
+}
+$('personForm').onsubmit=e=>{
+  e.preventDefault();
+  const n=$('name').value.trim();
+  if(!n)return fail('Enter a name.');
+  if(people.some(p=>p.toLowerCase()===n.toLowerCase()))return fail(n+' is already added.');
+  people.push(n);$('name').value='';refresh();
+};
+$('expenseForm').onsubmit=e=>{
+  e.preventDefault();
+  const paise=Math.round(Number($('amount').value)*100);
+  const among=[...document.querySelectorAll('#sharers input:checked')].map(c=>c.value);
+  if(people.length<2)return fail('Add at least two people first.');
+  if(!(paise>0))return fail('Enter an amount above zero.');
+  if(!among.length)return fail('Pick at least one person to split between.');
+  expenses.push({desc:$('desc').value.trim()||'Expense',paise,payer:$('payer').value,among});
+  $('desc').value=$('amount').value='';refresh();
+};
+/* Two taps to clear, so one stray tap loses nothing */
+$('reset').onclick=()=>{
+  if(!armed){
+    armed=true;$('reset').textContent='Tap again to clear everything';
+    setTimeout(()=>{armed=false;$('reset').textContent='Start over';},3000);
+    return;
+  }
+  armed=false;people=[];expenses=[];$('reset').textContent='Start over';refresh();
+};
+refresh();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>

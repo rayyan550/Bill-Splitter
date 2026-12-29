@@ -12,7 +12,7 @@
 *{box-sizing:border-box;margin:0}
 body{background:#000;color:#fff;font-family:system-ui,sans-serif;color-scheme:dark;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
 main{width:min(100%,480px);margin:auto;padding:16px;display:grid;gap:14px}
-h1{font-size:1.8rem;color:#a78bfa}h2{font-size:1rem;color:#a5a5a5;margin-bottom:10px}
+h1{font-size:1.8rem;color:#a78bfa;margin-bottom:52px}h2{font-size:1rem;color:#a5a5a5;margin-bottom:10px}
 section{background:#1c1c1e;border-radius:20px;padding:16px;min-width:0}
 input,select,button{font:inherit;border:0;border-radius:12px;padding:11px 13px;color:#fff;background:#333;min-width:0}
 input,select{width:100%}
@@ -27,6 +27,13 @@ small{color:#8e8e93;display:block}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chips label{background:#333;border-radius:99px;padding:8px 12px;overflow-wrap:anywhere}
 input[type=checkbox]{width:auto;accent-color:#e8912d;margin-right:6px}
+#reset{position:absolute;top:calc(env(safe-area-inset-top,0px) + 14px);right:14px;width:44px;height:44px;padding:10px;border-radius:50%}
+#reset svg{display:block;width:24px;height:24px}
+dialog{margin:auto;width:min(320px,calc(100% - 32px));border:0;border-radius:20px;padding:20px;background:#1c1c1e;color:#fff}
+dialog::backdrop{background:rgba(0,0,0,.7)}
+dialog p{margin-bottom:16px}
+dialog .row button{flex:1}
+#confirm{background:#d93a30;font-weight:600}
 #error{color:#ff6b61}
 #error:empty{display:none}
 #people{display:flex;flex-wrap:wrap;gap:8px}
@@ -60,11 +67,20 @@ input[type=checkbox]{width:auto;accent-color:#e8912d;margin-right:6px}
 </section>
 <section><h2 id="total">Expenses</h2><ul id="expenses"></ul></section>
 <section><h2>Who pays whom</h2><ul id="settle"></ul></section>
-<button id="reset">Start over</button>
 </main>
+<button type="button" id="reset" aria-label="Delete all transactions" title="Delete all transactions">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg>
+</button>
+<dialog id="ask" aria-labelledby="askText">
+<p id="askText">Are you sure you want to delete all the transactions?</p>
+<form method="dialog" class="row">
+<button autofocus>Cancel</button>
+<button id="confirm" value="yes">Delete</button>
+</form>
+</dialog>
 <script>
 const $=id=>document.getElementById(id);
-let people=[],expenses=[],armed=false;
+let people=[],expenses=[];
 const money=p=>'₹'+(p/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 function el(tag,text,props){
   const e=document.createElement(tag);
@@ -156,14 +172,14 @@ $('expenseForm').onsubmit=e=>{
   expenses.push({desc:$('desc').value.trim()||'Expense',paise,payer:$('payer').value,among});
   $('desc').value=$('amount').value='';refresh();
 };
-/* Two taps to clear, so one stray tap loses nothing */
+/* Ask before deleting. People stay in the list */
 $('reset').onclick=()=>{
-  if(!armed){
-    armed=true;$('reset').textContent='Tap again to clear everything';
-    setTimeout(()=>{armed=false;$('reset').textContent='Start over';},3000);
-    return;
-  }
-  armed=false;people=[];expenses=[];$('reset').textContent='Start over';refresh();
+  $('ask').returnValue='';
+  $('ask').showModal();
+};
+$('ask').onclose=()=>{
+  if($('ask').returnValue!=='yes')return;
+  expenses=[];refresh();
 };
 refresh();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
